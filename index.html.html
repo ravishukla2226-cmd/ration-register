@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ration card register</title>
+<meta name="claude:search" content="A customer register for keeping names with ration card numbers. Add or paste customers, see them sorted by card number, find who has not yet received stock, search, and copy the list. Plain ledger style with large text.">
+<style>
+:root{box-sizing:border-box;color-scheme:light;--bg:#eef3ee;--card:#fff;--ink:#16241c;--mut:#526359;--line:#b9c9bd;--acc:#1f6b45;--on:#fff;--warn:#a43b1c;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#111a15;--card:#19241e;--ink:#e6efe8;--mut:#9db0a3;--line:#34463b;--acc:#79c79c;--on:#0d1a12;--warn:#ff9a7a}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#111a15;--card:#19241e;--ink:#e6efe8;--mut:#9db0a3;--line:#34463b;--acc:#79c79c;--on:#0d1a12;--warn:#ff9a7a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif}
+main{max-width:46rem;margin:auto;padding:1rem}
+h1{font-size:1.6rem;border-bottom:4px double var(--acc);padding-bottom:.4rem}
+h2{font-size:1.1rem;margin:1.5rem 0 .5rem}
+input,textarea,button{font:inherit;padding:.6rem;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);width:100%}
+button{background:var(--acc);color:var(--on);border:0;font-weight:600;cursor:pointer;width:auto}
+.row{display:grid;gap:.5rem;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr))}
+.wrap{overflow-x:auto;background:var(--card)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:.5rem;border-bottom:1px solid var(--line)}
+td:first-child{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+td button{background:none;color:var(--warn);padding:.2rem}
+p{color:var(--mut)}
+#msg{color:var(--warn);min-height:1.5em}
+</style>
+</head>
+<body>
+<main>
+<h1>Ration card register</h1>
+<div class="row">
+<input id="no" placeholder="Ration card no." aria-label="Ration card number">
+<input id="name" placeholder="Customer name" aria-label="Customer name">
+<input id="extra" placeholder="Mobile / address (optional)" aria-label="Mobile or address">
+<button id="add">Add customer</button>
+</div>
+<div id="msg" role="status"></div>
+<h2>Monthly check</h2>
+<p><label for="file">Add your customers below first. Then choose this month’s FPS report (Excel file):</label><input type="file" id="file" accept=".xlsx,.xls,.csv"></p>
+<div id="fileMsg" role="status"></div>
+<details>
+<summary>Add many at once</summary>
+<p>One customer per line: card number, name, mobile or address. You can paste rows copied from Excel. Format the card number column as text first.</p>
+<textarea id="bulk" rows="5" aria-label="Customer list"></textarea>
+<button id="addBulk">Add all</button>
+</details>
+<details>
+<summary>Find customers who haven’t received stock</summary>
+<p>Paste the card numbers (or the whole sheet rows) of customers who have received stock this month. Clear the box and press the button again to start a new month.</p>
+<textarea id="got" rows="5" aria-label="Received list"></textarea>
+<button id="check">Show who is left</button>
+<div id="report" role="status"></div>
+</details>
+<h2 id="count"></h2>
+<div class="row">
+<input id="find" placeholder="Search number or name" aria-label="Search">
+<button id="order">Order: smallest first</button>
+<button id="copy">Copy list</button>
+</div>
+<div class="wrap"><table><thead><tr><th>Card no.</th><th>Name</th><th>Details</th><th></th></tr></thead><tbody id="list"></tbody></table></div>
+<textarea id="out" rows="6" hidden aria-label="List to copy"></textarea>
+<p>The list is saved only in this browser on this device. Use “Copy list” now and then and keep a backup.</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),KEY='rationCustomers';
+let data=[],desc=false,pending=null,got=new Set();
+try{data=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){}
+const clean=s=>s.replace(/[\s-]/g,'').toUpperCase();
+function save(){try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){$('msg').textContent='Could not save on this device. Copy the list to keep it.'}}
+function add(no,name,extra){
+  no=clean(no||'');name=(name||'').trim();
+  if(!no||!name)return 'needs both a card number and a name';
+  if(/^\d+(\.\d+)?E\+?\d+$/.test(no))return 'card number was shortened by Excel';
+  if(data.some(c=>c.no===no))return 'card '+no+' is already in the list';
+  data.push({no,name,extra:(extra||'').trim()});return '';
+}
+function sorted(){return [...data].sort((a,b)=>a.no.localeCompare(b.no,undefined,{numeric:true})*(desc?-1:1))}
+function visible(){return sorted().filter(c=>!got.has(c.no))}
+function check(){
+  const known=new Set(data.map(c=>c.no)),bad=[];got=new Set();
+  $('got').value.split('\n').forEach((line,i)=>{
+    if(!line.trim())return;
+    const hit=line.split(/[\t,]/).map(clean).find(v=>known.has(v));
+    if(hit)got.add(hit);else bad.push(i+1);
+  });
+  try{localStorage.setItem(KEY+'Got',$('got').value)}catch(e){}
+  $('report').textContent=(got.size?got.size+' received. ':'')+(bad.length?'No matching card on line '+bad.join(', ')+'.':'');
+  render();
+}
+function render(){
+  const q=$('find').value.trim().toLowerCase(),list=$('list');list.textContent='';
+  for(const c of visible()){
+    if(q&&!(c.no+' '+c.name).toLowerCase().includes(q))continue;
+    const tr=list.insertRow();
+    for(const v of [c.no,c.name,c.extra])tr.insertCell().textContent=v;
+    const b=document.createElement('button');
+    b.textContent=pending===c.no?'Tap again to remove':'Remove';
+    b.onclick=()=>{if(pending===c.no){data=data.filter(x=>x!==c);pending=null;save()}else pending=c.no;render()};
+    tr.insertCell().append(b);
+  }
+  $('count').textContent=!data.length?'No customers yet. Add the first one above.':got.size?visible().length+' left to receive, out of '+data.length:'Total customers: '+data.length;
+}
+$('add').onclick=()=>{
+  const e=add($('no').value,$('name').value,$('extra').value);
+  $('msg').textContent=e?'Not added: '+e+'.':'';
+  if(!e){$('no').value=$('name').value=$('extra').value='';$('no').focus();save();render()}
+};
+$('addBulk').onclick=()=>{
+  const bad=[],kept=[];let n=0;
+  $('bulk').value.split('\n').forEach((line,i)=>{
+    if(!line.trim())return;
+    const [no,name,...rest]=line.split(line.includes('\t')?'\t':',');
+    const e=add(no,name,rest.join(', '));
+    if(e){bad.push('Line '+(i+1)+': '+e);kept.push(line)}else n++;
+  });
+  $('bulk').value=kept.join('\n');save();render();
+  $('msg').textContent=n+' added. '+bad.join('. ');
+};
+$('find').oninput=render;
+$('check').onclick=check;
+try{$('got').value=localStorage.getItem(KEY+'Got')||''}catch(e){}
+$('order').onclick=()=>{desc=!desc;$('order').textContent='Order: '+(desc?'largest':'smallest')+' first';render()};
+$('copy').onclick=async()=>{
+  const text=visible().map(c=>[c.no,c.name,c.extra].join('\t')).join('\n');
+  try{await navigator.clipboard.writeText(text);$('msg').textContent='List copied.'}
+  catch(e){$('out').hidden=false;$('out').value=text;$('out').select();$('msg').textContent='Select and copy the list from the box below.'}
+};
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(!data.length){$('fileMsg').textContent='Load or add your customers first, then choose the report again.';e.target.value='';return}
+  try{
+    const wb=XLSX.read(await f.arrayBuffer());
+    const rows=wb.SheetNames.flatMap(s=>XLSX.utils.sheet_to_json(wb.Sheets[s],{header:1,raw:false}));
+    const known=new Set(data.map(c=>c.no)),found=new Set(),extra=new Set();
+    for(const r of rows){
+      const cells=r.map(v=>String(v).trim()),no=cells.find(v=>/^\d{12}$/.test(v));
+      if(!no)continue;
+      if(known.has(no))found.add(no);else if(cells.includes('AAY'))extra.add(no);
+    }
+    if(!found.size){$('fileMsg').textContent='No cards in this file match your list. Check that it is the right report.';return}
+    $('got').value=[...found].join('\n');check();
+    $('fileMsg').textContent=(rows[0]&&rows[0][0]?rows[0][0]+'. ':'')+visible().length+' left.'+(extra.size?' AAY cards in the report but not in your list: '+[...extra].join(', '):'');
+  }catch(err){$('fileMsg').textContent='Could not read this file. Choose the Excel report.'}
+  e.target.value='';
+};
+check();
+</script>
+</body>
+</html>
